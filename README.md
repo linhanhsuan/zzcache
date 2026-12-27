@@ -19,6 +19,7 @@ entries are evicted on read and optionally by a background janitor.
 - Pluggable stores: default Go map, `radix` (prefix-friendly tree), custom via the `Store` interface
 - Sentinel errors (`ErrNotFound`, `ErrExpired`, ...) for `errors.Is`
 - `Count`, `Keys`, `KeysPrefix`, `Flush`, `Stats` (hits/misses)
+- Optional generic `TypedCache[T]` wrapper with pluggable `Codec[T]` (JSON by default)
 - Race-detector clean; no external runtime dependencies except `go-radix`
 
 ## Installation
@@ -73,6 +74,22 @@ With the radix store (keeps keys in a prefix tree):
 c, err := zzcache.New(512, "radix")
 ```
 
+Typed API (thin generic wrapper using `JSONCodec[T]` when `codec` is `nil`):
+
+```go
+type User struct {
+	ID   int    `json:"id"`
+	Name string `json:"name"`
+}
+
+tc := zzcache.NewTyped[User](c, nil)
+_ = tc.Set("user:1", User{ID: 1, Name: "alice"}, time.Minute)
+user, err := tc.Get("user:1")
+if errors.Is(err, zzcache.ErrCorrupted) {
+	// Decode failed; the underlying codec error is also wrapped.
+}
+```
+
 ## API
 
 | Method | Description |
@@ -87,6 +104,9 @@ c, err := zzcache.New(512, "radix")
 | `Flush()` | Remove all entries |
 | `Stats() Stats` | Accumulated `Hits` / `Misses` |
 | `StartCleanup(interval time.Duration) (stop func())` | Start a background janitor evicting expired entries |
+| `NewTyped[T any](c *Cache, codec Codec[T]) *TypedCache[T]` | Wrap a `Cache` with string keys and typed values (`nil` codec uses `JSONCodec[T]`) |
+| `Codec[T any]` | Interface with `Encode(v T) ([]byte, error)` and `Decode(data []byte) (T, error)` |
+| `JSONCodec[T any]` | Default `Codec[T]` backed by `encoding/json` |
 
 Values are copied on `Set` and on `Get`: mutating a slice after `Set` or after
 `Get` never corrupts the cache or other readers.
