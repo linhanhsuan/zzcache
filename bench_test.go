@@ -145,3 +145,113 @@ func BenchmarkTypedRoundTrip(b *testing.B) {
 		}
 	})
 }
+
+func BenchmarkSetEviction(b *testing.B) {
+	c, err := NewWithOptions(Options{
+		Shards:         64,
+		MaxEntries:     1024,
+		EvictionPolicy: EvictionLRU,
+	})
+	if err != nil {
+		b.Fatal(err)
+	}
+	val := benchValue()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if err := c.Set(benchKey(i), val, time.Hour); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkSetEvictionParallel(b *testing.B) {
+	c, err := NewWithOptions(Options{
+		Shards:         64,
+		MaxEntries:     1024,
+		EvictionPolicy: EvictionLRU,
+	})
+	if err != nil {
+		b.Fatal(err)
+	}
+	val := benchValue()
+	b.ReportAllocs()
+	b.ResetTimer()
+	b.RunParallel(func(pb *testing.PB) {
+		i := 0
+		for pb.Next() {
+			if err := c.Set(benchKey(i), val, time.Hour); err != nil {
+				b.Fatal(err)
+			}
+			i++
+		}
+	})
+}
+
+func BenchmarkHotSetLRU(b *testing.B) {
+	const hotKeys = 512
+	const coldKeys = 10000
+	val := benchValue()
+
+	b.Run("seq", func(b *testing.B) {
+		c, err := NewWithOptions(Options{
+			Shards:         64,
+			MaxEntries:     1024,
+			EvictionPolicy: EvictionLRU,
+		})
+		if err != nil {
+			b.Fatal(err)
+		}
+		for i := 0; i < hotKeys; i++ {
+			if err := c.Set([]byte("hot-"+strconv.Itoa(i)), val, time.Hour); err != nil {
+				b.Fatal(err)
+			}
+		}
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			if i%5 == 0 {
+				key := []byte("cold-" + strconv.Itoa(i%coldKeys))
+				if err := c.Set(key, val, time.Hour); err != nil {
+					b.Fatal(err)
+				}
+			} else {
+				key := []byte("hot-" + strconv.Itoa(i%hotKeys))
+				_, _ = c.Get(key)
+			}
+		}
+	})
+
+	b.Run("parallel", func(b *testing.B) {
+		c, err := NewWithOptions(Options{
+			Shards:         64,
+			MaxEntries:     1024,
+			EvictionPolicy: EvictionLRU,
+		})
+		if err != nil {
+			b.Fatal(err)
+		}
+		for i := 0; i < hotKeys; i++ {
+			if err := c.Set([]byte("hot-"+strconv.Itoa(i)), val, time.Hour); err != nil {
+				b.Fatal(err)
+			}
+		}
+		b.ReportAllocs()
+		b.ResetTimer()
+		b.RunParallel(func(pb *testing.PB) {
+			i := 0
+			for pb.Next() {
+				if i%5 == 0 {
+					key := []byte("cold-" + strconv.Itoa(i%coldKeys))
+					if err := c.Set(key, val, time.Hour); err != nil {
+						b.Fatal(err)
+					}
+				} else {
+					key := []byte("hot-" + strconv.Itoa(i%hotKeys))
+					_, _ = c.Get(key)
+				}
+				i++
+			}
+		})
+	})
+}
