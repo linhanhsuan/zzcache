@@ -17,17 +17,23 @@ const ttlHeaderSize = 8
 // Each shard has its own lock, so operations on different shards
 // do not contend with each other.
 type shard struct {
-	mu        sync.RWMutex
-	store     Store
-	hitCount  uint64
-	missCount uint64
+	mu         sync.RWMutex
+	store      Store
+	lru        *lruPolicy
+	hitCount   uint64
+	missCount  uint64
+	evictCount uint64
 }
 
-// newShard creates a new shard
-func newShard(s Store) *shard {
-	return &shard{
+// newShard creates a new shard. A maxEntries value > 0 enables per-shard LRU eviction.
+func newShard(s Store, maxEntries int) *shard {
+	sh := &shard{
 		store: s,
 	}
+	if maxEntries > 0 {
+		sh.lru = newLRUPolicy(maxEntries)
+	}
+	return sh
 }
 
 // set provides inserting of the data
@@ -48,14 +54,34 @@ func (s *shard) set(key, value []byte, d time.Duration) error {
 	binary.BigEndian.PutUint64(buf[:ttlHeaderSize], uint64(ttl))
 	copy(buf[ttlHeaderSize:], value)
 
+	k := string(key)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.store.Set(string(key), buf)
+	if s.lru == nil {
+		return s.store.Set(k, buf)
+	}
+
+	existed := s.lru.contains(k)
+	if err := s.store.Set(k, buf); err != nil {
+		return err
+	}
+	if existed {
+		s.lru.touch(k)
+	} else if evicted, ok := s.lru.add(k); ok {
+		_ = s.store.Delete(evicted)
+		atomic.AddUint64(&s.evictCount, 1)
+	}
+	return nil
 }
 
 func (s *shard) get(key []byte) ([]byte, error) {
+	k := string(key)
+	if s.lru != nil {
+		return s.getBounded(k)
+	}
+
 	s.mu.RLock()
-	buf, err := s.store.Get(string(key))
+	buf, err := s.store.Get(k)
 	s.mu.RUnlock()
 	if err != nil {
 		atomic.AddUint64(&s.missCount, 1)
@@ -69,10 +95,16 @@ func (s *shard) get(key []byte) ([]byte, error) {
 	ttl := int64(binary.BigEndian.Uint64(buf[:ttlHeaderSize]))
 	// A zero TTL means the entry never expires.
 	if ttl != 0 && time.Now().UTC().UnixNano() > ttl {
-		// Evict the expired entry so it does not leak memory.
+		// Evict the expired entry after re-checking under the write lock so a
+		// concurrent fresh Set for the same key is preserved.
 		atomic.AddUint64(&s.missCount, 1)
 		s.mu.Lock()
-		_ = s.store.Delete(string(key))
+		if cur, getErr := s.store.Get(k); getErr == nil && len(cur) >= ttlHeaderSize {
+			curTTL := int64(binary.BigEndian.Uint64(cur[:ttlHeaderSize]))
+			if curTTL != 0 && time.Now().UTC().UnixNano() > curTTL {
+				_ = s.store.Delete(k)
+			}
+		}
 		s.mu.Unlock()
 		return nil, ErrExpired
 	}
@@ -86,8 +118,43 @@ func (s *shard) get(key []byte) ([]byte, error) {
 	return out, nil
 }
 
-func (s *shard) del(key []byte) error {
+func (s *shard) getBounded(k string) ([]byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.store.Delete(string(key))
+
+	buf, err := s.store.Get(k)
+	if err != nil {
+		atomic.AddUint64(&s.missCount, 1)
+		return nil, ErrNotFound
+	}
+	if len(buf) < ttlHeaderSize {
+		atomic.AddUint64(&s.missCount, 1)
+		return nil, ErrCorrupted
+	}
+
+	ttl := int64(binary.BigEndian.Uint64(buf[:ttlHeaderSize]))
+	if ttl != 0 && time.Now().UTC().UnixNano() > ttl {
+		atomic.AddUint64(&s.missCount, 1)
+		_ = s.store.Delete(k)
+		s.lru.remove(k)
+		return nil, ErrExpired
+	}
+
+	s.lru.touch(k)
+	value := buf[ttlHeaderSize:]
+	out := make([]byte, len(value))
+	copy(out, value)
+	atomic.AddUint64(&s.hitCount, 1)
+	return out, nil
+}
+
+func (s *shard) del(key []byte) error {
+	k := string(key)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	err := s.store.Delete(k)
+	if err == nil && s.lru != nil {
+		s.lru.remove(k)
+	}
+	return err
 }

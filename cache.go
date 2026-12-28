@@ -7,14 +7,16 @@ import (
 
 // Sentinel errors returned by the cache. Use errors.Is to check for them.
 var (
-	ErrNotInitialized = errors.New("cache is not initialized")
-	ErrNotFound       = errors.New("element is not found")
-	ErrExpired        = errors.New("data has expired")
-	ErrNoKey          = errors.New("key is not defined")
-	ErrNoValue        = errors.New("value is not defined")
-	ErrKeyTooLarge    = errors.New("key is too large")
-	ErrNoShards       = errors.New("number of shards is not defined")
-	ErrCorrupted      = errors.New("stored entry is corrupted")
+	ErrNotInitialized        = errors.New("cache is not initialized")
+	ErrNotFound              = errors.New("element is not found")
+	ErrExpired               = errors.New("data has expired")
+	ErrNoKey                 = errors.New("key is not defined")
+	ErrNoValue               = errors.New("value is not defined")
+	ErrKeyTooLarge           = errors.New("key is too large")
+	ErrNoShards              = errors.New("number of shards is not defined")
+	ErrCorrupted             = errors.New("stored entry is corrupted")
+	ErrInvalidMaxEntries     = errors.New("max entries must be non-negative")
+	ErrInvalidEvictionPolicy = errors.New("unsupported eviction policy")
 )
 
 // Cache defines app objects
@@ -28,26 +30,58 @@ type Cache struct {
 // Each shard owns its own Store instance, so no store instance
 // is shared between shards.
 func New(size uint32, storeType string) (*Cache, error) {
-	if size == 0 {
-		return nil, ErrNoShards
-	}
-	storeFunc := NewMap
-	if storeType == "radix" {
-		storeFunc = NewRadix
-	}
-	return &Cache{
-		hash:   new(CRC32),
-		shards: initShards(size, storeFunc),
-		size:   size,
-	}, nil
+	return NewWithOptions(Options{
+		Shards:    size,
+		StoreType: storeType,
+	})
 }
 
-func initShards(size uint32, newStore func() Store) []*shard {
-	s := make([]*shard, size)
-	for i := uint32(0); i < size; i++ {
-		s[i] = newShard(newStore())
+// NewWithOptions creates a Cache configured with opts.
+// When MaxEntries is greater than zero, entries are bounded across shards
+// using the configured EvictionPolicy (defaulting to EvictionLRU).
+func NewWithOptions(opts Options) (*Cache, error) {
+	if opts.Shards == 0 {
+		return nil, ErrNoShards
 	}
-	return s
+	if opts.MaxEntries < 0 {
+		return nil, ErrInvalidMaxEntries
+	}
+	switch opts.EvictionPolicy {
+	case EvictionNone, EvictionLRU:
+	default:
+		return nil, ErrInvalidEvictionPolicy
+	}
+
+	storeFunc := NewMap
+	if opts.StoreType == "radix" {
+		storeFunc = NewRadix
+	}
+
+	shardCount := opts.Shards
+	if opts.MaxEntries > 0 && int(shardCount) > opts.MaxEntries {
+		shardCount = uint32(opts.MaxEntries)
+	}
+
+	shards := make([]*shard, shardCount)
+	base := 0
+	rem := 0
+	if opts.MaxEntries > 0 {
+		base = opts.MaxEntries / int(shardCount)
+		rem = opts.MaxEntries % int(shardCount)
+	}
+	for i := uint32(0); i < shardCount; i++ {
+		capacity := base
+		if int(i) < rem {
+			capacity++
+		}
+		shards[i] = newShard(storeFunc(), capacity)
+	}
+
+	return &Cache{
+		hash:   new(CRC32),
+		shards: shards,
+		size:   shardCount,
+	}, nil
 }
 
 // Set provides inserting to the cache. A zero duration means no expiration.

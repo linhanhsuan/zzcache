@@ -25,8 +25,9 @@ type PrefixingStore interface {
 
 // Stats provides the accumulated cache statistics.
 type Stats struct {
-	Hits   uint64
-	Misses uint64
+	Hits      uint64
+	Misses    uint64
+	Evictions uint64
 }
 
 // Count returns the number of stored entries, including expired
@@ -78,7 +79,7 @@ func (c *Cache) Flush() {
 	}
 }
 
-// Stats returns the accumulated hits and misses.
+// Stats returns the accumulated hits, misses, and capacity evictions.
 func (c *Cache) Stats() Stats {
 	if c == nil {
 		return Stats{}
@@ -87,6 +88,7 @@ func (c *Cache) Stats() Stats {
 	for _, s := range c.shards {
 		st.Hits += s.hits()
 		st.Misses += s.misses()
+		st.Evictions += s.evictions()
 	}
 	return st
 }
@@ -164,17 +166,18 @@ func (s *shard) flush() {
 	if !ok {
 		return
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	keys := make([]string, 0, 16)
-	s.mu.RLock()
 	rs.Range(func(key string, value []byte) bool {
 		keys = append(keys, key)
 		return true
 	})
-	s.mu.RUnlock()
 	for _, key := range keys {
-		s.mu.Lock()
 		_ = s.store.Delete(key)
-		s.mu.Unlock()
+	}
+	if s.lru != nil {
+		s.lru.clear()
 	}
 }
 
@@ -196,12 +199,22 @@ func (s *shard) cleanupExpired() int {
 		return true
 	})
 	s.mu.RUnlock()
+	removed := 0
 	for _, key := range expired {
 		s.mu.Lock()
-		_ = s.store.Delete(key)
+		if cur, err := s.store.Get(key); err == nil && len(cur) >= ttlHeaderSize {
+			ttl := int64(binary.BigEndian.Uint64(cur[:ttlHeaderSize]))
+			if ttl != 0 && time.Now().UTC().UnixNano() > ttl {
+				_ = s.store.Delete(key)
+				if s.lru != nil {
+					s.lru.remove(key)
+				}
+				removed++
+			}
+		}
 		s.mu.Unlock()
 	}
-	return len(expired)
+	return removed
 }
 
 func (s *shard) hits() uint64 {
@@ -210,4 +223,8 @@ func (s *shard) hits() uint64 {
 
 func (s *shard) misses() uint64 {
 	return atomic.LoadUint64(&s.missCount)
+}
+
+func (s *shard) evictions() uint64 {
+	return atomic.LoadUint64(&s.evictCount)
 }
