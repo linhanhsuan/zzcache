@@ -22,6 +22,14 @@
 //	}
 //
 // A zero duration passed to Set means the entry never expires.
+// Use NewWithOptions to bound total entries with per-shard LRU eviction:
+//
+//	c, err := zzcache.NewWithOptions(zzcache.Options{
+//		Shards:         64,
+//		MaxEntries:     1024,
+//		EvictionPolicy: zzcache.EvictionLRU,
+//	})
+//
 // Expired entries are evicted on read; a background janitor can evict
 // them without reads:
 //

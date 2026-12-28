@@ -15,10 +15,11 @@ entries are evicted on read and optionally by a background janitor.
 
 - Sharded: per-shard locks and per-shard store instances
 - Per-entry TTL, zero duration means no expiration
+- Optional bounded capacity (`MaxEntries`) with per-shard LRU eviction
 - Expired entry eviction on read + optional background janitor
 - Pluggable stores: default Go map, `radix` (prefix-friendly tree), custom via the `Store` interface
 - Sentinel errors (`ErrNotFound`, `ErrExpired`, ...) for `errors.Is`
-- `Count`, `Keys`, `KeysPrefix`, `Flush`, `Stats` (hits/misses)
+- `Count`, `Keys`, `KeysPrefix`, `Flush`, `Stats` (hits/misses/evictions)
 - Race-detector clean; no external runtime dependencies except `go-radix`
 
 ## Installation
@@ -73,6 +74,25 @@ With the radix store (keeps keys in a prefix tree):
 c, err := zzcache.New(512, "radix")
 ```
 
+### Bounded cache (LRU eviction)
+
+Use `NewWithOptions` to bound total entries across shards with per-shard LRU
+eviction. When `MaxEntries` is greater than zero, capacity is distributed across
+shards (and effective shard count is capped at `MaxEntries` if
+`MaxEntries < Shards`) so total entries never exceed `MaxEntries`.
+
+```go
+c, err := zzcache.NewWithOptions(zzcache.Options{
+	Shards:         64,
+	StoreType:      "",
+	MaxEntries:     1024,
+	EvictionPolicy: zzcache.EvictionLRU,
+})
+if err != nil {
+	panic(err)
+}
+```
+
 ### Typed values
 
 Wrap an existing cache with `NewTyped`. Pass `nil` for JSON or supply a
@@ -103,6 +123,7 @@ error. Compare JSON with pre-encoded bytes using
 | Method | Description |
 | --- | --- |
 | `New(size uint32, storeType string) (*Cache, error)` | Create a cache with `size` shards; store type `""` (map) or `"radix"` |
+| `NewWithOptions(opts Options) (*Cache, error)` | Create a cache with optional `MaxEntries` limit and `EvictionPolicy` (defaults to `EvictionLRU`) |
 | `Set(key, value []byte, d time.Duration) error` | Insert an entry; `d == 0` means no expiration |
 | `Get(key []byte) ([]byte, error)` | Fetch an entry; `ErrNotFound` / `ErrExpired` |
 | `Delete(key []byte) error` | Remove an entry; deleting a missing key is not an error |
@@ -110,7 +131,7 @@ error. Compare JSON with pre-encoded bytes using
 | `Keys() [][]byte` | Stored keys (order not defined) |
 | `KeysPrefix(prefix []byte) [][]byte` | Stored keys starting with a byte prefix, in any order |
 | `Flush()` | Remove all entries |
-| `Stats() Stats` | Accumulated `Hits` / `Misses` |
+| `Stats() Stats` | Accumulated `Hits` / `Misses` / `Evictions` |
 | `StartCleanup(interval time.Duration) (stop func())` | Start a background janitor evicting expired entries |
 
 Values are copied on `Set` and on `Get`: mutating a slice after `Set` or after
