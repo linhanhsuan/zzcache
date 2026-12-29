@@ -4,8 +4,9 @@ package zzcache
 type EvictionPolicy string
 
 const (
-	// EvictionNone disables capacity-based eviction when MaxEntries is 0.
-	EvictionNone EvictionPolicy = ""
+	// EvictionDefault selects the default eviction policy (EvictionLRU) when MaxEntries > 0.
+	// To disable capacity-based eviction, set MaxEntries to 0.
+	EvictionDefault EvictionPolicy = ""
 	// EvictionLRU evicts the least recently used entry when a shard reaches capacity.
 	EvictionLRU EvictionPolicy = "lru"
 )
@@ -17,12 +18,13 @@ type Options struct {
 	// StoreType selects the per-shard store implementation: "" (map) or "radix".
 	StoreType string
 	// MaxEntries bounds the total number of entries across all shards.
-	// Zero disables capacity-based eviction; negative values are rejected.
+	// Setting MaxEntries to 0 disables capacity-based eviction; negative values are rejected.
 	// Capacity is distributed across shards (and effective shard count is capped
 	// at MaxEntries when MaxEntries < Shards) so total entries never exceed MaxEntries.
 	MaxEntries int
 	// EvictionPolicy selects the eviction policy used when MaxEntries > 0.
-	// Defaults to EvictionLRU when empty.
+	// EvictionDefault (the zero value) selects EvictionLRU.
+	// Capacity-based eviction is disabled when MaxEntries is 0 regardless of policy.
 	EvictionPolicy EvictionPolicy
 }
 

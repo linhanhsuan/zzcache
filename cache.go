@@ -37,8 +37,9 @@ func New(size uint32, storeType string) (*Cache, error) {
 }
 
 // NewWithOptions creates a Cache configured with opts.
-// When MaxEntries is greater than zero, entries are bounded across shards
-// using the configured EvictionPolicy (defaulting to EvictionLRU).
+// MaxEntries: 0 disables capacity-based eviction. When MaxEntries is greater
+// than zero, entries are bounded across shards using opts.EvictionPolicy
+// (EvictionDefault selects EvictionLRU).
 func NewWithOptions(opts Options) (*Cache, error) {
 	if opts.Shards == 0 {
 		return nil, ErrNoShards
@@ -47,7 +48,7 @@ func NewWithOptions(opts Options) (*Cache, error) {
 		return nil, ErrInvalidMaxEntries
 	}
 	switch opts.EvictionPolicy {
-	case EvictionNone, EvictionLRU:
+	case EvictionDefault, EvictionLRU:
 	default:
 		return nil, ErrInvalidEvictionPolicy
 	}

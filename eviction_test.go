@@ -47,8 +47,26 @@ func TestNewWithOptionsValidation(t *testing.T) {
 	assert.ErrorIs(t, err, ErrInvalidEvictionPolicy)
 
 	for _, storeType := range []string{"", "radix"} {
-		t.Run("unbounded_"+storeType, func(t *testing.T) {
-			c, err := NewWithOptions(Options{Shards: 4, StoreType: storeType, MaxEntries: 0})
+		t.Run("unbounded_default_"+storeType, func(t *testing.T) {
+			c, err := NewWithOptions(Options{
+				Shards:         4,
+				StoreType:      storeType,
+				MaxEntries:     0,
+				EvictionPolicy: EvictionDefault,
+			})
+			require.NoError(t, err)
+			setBatch(t, c, 25)
+			assert.Equal(t, 25, c.Count())
+			assert.Equal(t, uint64(0), c.Stats().Evictions)
+		})
+
+		t.Run("unbounded_lru_"+storeType, func(t *testing.T) {
+			c, err := NewWithOptions(Options{
+				Shards:         4,
+				StoreType:      storeType,
+				MaxEntries:     0,
+				EvictionPolicy: EvictionLRU,
+			})
 			require.NoError(t, err)
 			setBatch(t, c, 25)
 			assert.Equal(t, 25, c.Count())
@@ -56,7 +74,12 @@ func TestNewWithOptionsValidation(t *testing.T) {
 		})
 
 		t.Run("default_policy_is_lru_"+storeType, func(t *testing.T) {
-			c, err := NewWithOptions(Options{Shards: 1, StoreType: storeType, MaxEntries: 2})
+			c, err := NewWithOptions(Options{
+				Shards:         1,
+				StoreType:      storeType,
+				MaxEntries:     2,
+				EvictionPolicy: EvictionDefault,
+			})
 			require.NoError(t, err)
 			require.NoError(t, c.Set([]byte("a"), []byte("1"), 0))
 			require.NoError(t, c.Set([]byte("b"), []byte("2"), 0))

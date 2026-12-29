@@ -77,9 +77,11 @@ c, err := zzcache.New(512, "radix")
 ### Bounded cache (LRU eviction)
 
 Use `NewWithOptions` to bound total entries across shards with per-shard LRU
-eviction. When `MaxEntries` is greater than zero, capacity is distributed across
-shards (and effective shard count is capped at `MaxEntries` if
-`MaxEntries < Shards`) so total entries never exceed `MaxEntries`.
+eviction. Setting `MaxEntries: 0` disables capacity-based eviction. When
+`MaxEntries` is greater than zero, capacity is distributed across shards (and
+effective shard count is capped at `MaxEntries` if `MaxEntries < Shards`) so
+total entries never exceed `MaxEntries`. `EvictionDefault` (the zero value of
+`EvictionPolicy`) selects `EvictionLRU`.
 
 ```go
 c, err := zzcache.NewWithOptions(zzcache.Options{
@@ -123,7 +125,7 @@ error. Compare JSON with pre-encoded bytes using
 | Method | Description |
 | --- | --- |
 | `New(size uint32, storeType string) (*Cache, error)` | Create a cache with `size` shards; store type `""` (map) or `"radix"` |
-| `NewWithOptions(opts Options) (*Cache, error)` | Create a cache with optional `MaxEntries` limit and `EvictionPolicy` (defaults to `EvictionLRU`) |
+| `NewWithOptions(opts Options) (*Cache, error)` | Create a cache with optional `MaxEntries` (`0` disables eviction) and `EvictionPolicy` (`EvictionDefault` selects `EvictionLRU`) |
 | `Set(key, value []byte, d time.Duration) error` | Insert an entry; `d == 0` means no expiration |
 | `Get(key []byte) ([]byte, error)` | Fetch an entry; `ErrNotFound` / `ErrExpired` |
 | `Delete(key []byte) error` | Remove an entry; deleting a missing key is not an error |

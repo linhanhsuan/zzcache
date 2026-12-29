@@ -22,7 +22,9 @@
 //	}
 //
 // A zero duration passed to Set means the entry never expires.
-// Use NewWithOptions to bound total entries with per-shard LRU eviction:
+// Use NewWithOptions to bound total entries with per-shard LRU eviction
+// (MaxEntries: 0 disables capacity-based eviction; EvictionDefault selects
+// EvictionLRU when MaxEntries > 0):
 //
 //	c, err := zzcache.NewWithOptions(zzcache.Options{
 //		Shards:         64,
